@@ -124,3 +124,97 @@ test("unknown routes return 404 JSON", async () => {
   const res = await fetch(`${base}/nope`);
   assert.strictEqual(res.status, 404);
 });
+async function seedFilterTrains(): Promise<void> {
+  await createTrain(validTrain); // Portsmouth -> Brighton
+  await createTrain({ ...validTrain, name: "Hill Line", from: "Brighton", to: "London" });
+  await createTrain({ ...validTrain, name: "Direct", from: "Portsmouth", to: "London" });
+  await createTrain({ ...validTrain, name: "Return", from: "Brighton", to: "Portsmouth" });
+}
+
+async function listNames(query = ""): Promise<{ status: number; total: string | null; names: string[] }> {
+  const res = await fetch(`${base}/trains${query}`);
+  const body = (await res.json()) as Record<string, unknown>[];
+  return {
+    status: res.status,
+    total: res.headers.get("x-total-count"),
+    names: body.map((t) => t.name as string),
+  };
+}
+
+test("GET /health returns count and uptime fields reflecting stored trains", async () => {
+  const empty = await (await fetch(`${base}/health`)).json() as Record<string, unknown>;
+  assert.strictEqual(empty.status, "ok");
+  assert.strictEqual(empty.ok, true);
+  assert.strictEqual(empty.count, 0);
+  assert.strictEqual(typeof empty.uptime, "number");
+  assert.ok((empty.uptime as number) >= 0);
+
+  await createTrain(validTrain);
+  await createTrain({ ...validTrain, name: "Hill Line", from: "Brighton", to: "London" });
+
+  const res = await fetch(`${base}/health`);
+  assert.strictEqual(res.status, 200);
+  const parsed = (await res.json()) as Record<string, unknown>;
+  assert.strictEqual(parsed.status, "ok");
+  assert.strictEqual(parsed.ok, true);
+  assert.strictEqual(parsed.count, 2);
+  assert.strictEqual(typeof parsed.uptime, "number");
+  assert.ok((parsed.uptime as number) >= 0);
+});
+
+test("GET /trains?from= filters by departure station only", async () => {
+  await seedFilterTrains();
+  const { status, total, names } = await listNames("?from=Portsmouth");
+  assert.strictEqual(status, 200);
+  assert.deepStrictEqual(names, ["Coastal Express", "Direct"]);
+  assert.strictEqual(total, "2");
+});
+
+test("GET /trains?to= filters by arrival station only", async () => {
+  await seedFilterTrains();
+  const { status, total, names } = await listNames("?to=London");
+  assert.strictEqual(status, 200);
+  assert.deepStrictEqual(names, ["Hill Line", "Direct"]);
+  assert.strictEqual(total, "2");
+});
+
+test("GET /trains?from=&to= combines filters with AND", async () => {
+  await seedFilterTrains();
+  const { status, total, names } = await listNames("?from=Portsmouth&to=London");
+  assert.strictEqual(status, 200);
+  assert.deepStrictEqual(names, ["Direct"]);
+  assert.strictEqual(total, "1");
+
+  const other = await listNames("?from=Brighton&to=London");
+  assert.deepStrictEqual(other.names, ["Hill Line"]);
+  assert.strictEqual(other.total, "1");
+});
+
+test("GET /trains with a no-match filter returns empty with X-Total-Count 0", async () => {
+  await seedFilterTrains();
+  const { status, total, names } = await listNames("?from=Nowhere");
+  assert.strictEqual(status, 200);
+  assert.deepStrictEqual(names, []);
+  assert.strictEqual(total, "0");
+
+  // Exact match: different case does not match.
+  const caseSensitive = await listNames("?from=portsmouth");
+  assert.deepStrictEqual(caseSensitive.names, []);
+  assert.strictEqual(caseSensitive.total, "0");
+
+  const noCombined = await listNames("?from=Portsmouth&to=Nowhere");
+  assert.deepStrictEqual(noCombined.names, []);
+  assert.strictEqual(noCombined.total, "0");
+});
+
+test("GET /trains filters compose with limit/offset pagination", async () => {
+  await seedFilterTrains();
+  const page = await listNames("?from=Portsmouth&limit=1&offset=1");
+  assert.strictEqual(page.status, 200);
+  assert.deepStrictEqual(page.names, ["Direct"]);
+  assert.strictEqual(page.total, "2");
+
+  const first = await listNames("?from=Portsmouth&limit=1");
+  assert.deepStrictEqual(first.names, ["Coastal Express"]);
+  assert.strictEqual(first.total, "2");
+});

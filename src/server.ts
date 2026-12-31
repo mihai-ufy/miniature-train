@@ -58,7 +58,12 @@ export function createHandler(store: TrainStore = createStore()) {
       const method = req.method ?? "GET";
 
       if (method === "GET" && segments.length === 1 && segments[0] === "health") {
-        sendJson(res, 200, { status: "ok", ok: true });
+        sendJson(res, 200, {
+          status: "ok",
+          ok: true,
+          count: store.list().length,
+          uptime: process.uptime(),
+        });
         return;
       }
 
@@ -72,7 +77,15 @@ export function createHandler(store: TrainStore = createStore()) {
             });
             return;
           }
-          const all = store.list();
+          const from = url.searchParams.get("from");
+          const to = url.searchParams.get("to");
+          const all = store
+            .list()
+            .filter(
+              (train) =>
+                (from === null || train.from === from) &&
+                (to === null || train.to === to),
+            );
           const start = offset.value ?? 0;
           const page =
             limit.value === undefined
