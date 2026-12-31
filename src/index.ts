@@ -2,14 +2,29 @@ declare const console: {
   log: (...data: unknown[]) => void;
 };
 
+import { createServer } from "./server.ts";
+
 export function greet(name: string): string {
   return `Hello, ${name}!`;
 }
 
 function main(): void {
-  console.log(greet("world"));
+  const parsed = process.env.PORT ? Number(process.env.PORT) : NaN;
+  const port = Number.isInteger(parsed) && parsed > 0 ? parsed : 3000;
+  const server = createServer();
+  server.listen(port, () => {
+    console.log(`Train Timetable API listening on port ${port}`);
+  });
 }
 
-if ((import.meta as { main?: boolean }).main) {
+const entry = process.argv[1] ?? "";
+const isMain =
+  (import.meta as { main?: boolean }).main === true ||
+  entry.endsWith("/index.ts") ||
+  entry.endsWith("/index.js") ||
+  entry === "index.ts" ||
+  entry === "index.js";
+
+if (isMain) {
   main();
 }
