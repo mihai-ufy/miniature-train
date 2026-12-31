@@ -2,10 +2,30 @@ import { createServer as createHttpServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createStore, type TrainStore } from "./store.ts";
 
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
+function sendJson(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  extraHeaders: Record<string, string> = {},
+): void {
   const payload = JSON.stringify(body);
-  res.writeHead(status, { "content-type": "application/json" });
+  res.writeHead(status, { "content-type": "application/json", ...extraHeaders });
   res.end(payload);
+}
+
+/**
+ * Parse a `limit`/`offset` query value. Absent means "not supplied"
+ * (valid, no value); present values must be non-negative integers
+ * (digits only, so "-1", "1.5", "abc" and "" are all invalid).
+ */
+function parsePaginationParam(
+  raw: string | null,
+): { valid: boolean; value: number | undefined } {
+  if (raw === null) return { valid: true, value: undefined };
+  if (!/^\d+$/.test(raw)) return { valid: false, value: undefined };
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value)) return { valid: false, value: undefined };
+  return { valid: true, value };
 }
 
 function isNonEmptyString(value: unknown): value is string {
@@ -44,7 +64,23 @@ export function createHandler(store: TrainStore = createStore()) {
 
       if (segments[0] === "trains" && segments.length === 1) {
         if (method === "GET") {
-          sendJson(res, 200, store.list());
+          const limit = parsePaginationParam(url.searchParams.get("limit"));
+          const offset = parsePaginationParam(url.searchParams.get("offset"));
+          if (!limit.valid || !offset.valid) {
+            sendJson(res, 400, {
+              error: "Query parameters limit and offset must be non-negative integers",
+            });
+            return;
+          }
+          const all = store.list();
+          const start = offset.value ?? 0;
+          const page =
+            limit.value === undefined
+              ? all.slice(start)
+              : all.slice(start, start + limit.value);
+          // Body shape is unchanged (a plain array); the pre-pagination
+          // total travels in the X-Total-Count header.
+          sendJson(res, 200, page, { "x-total-count": String(all.length) });
           return;
         }
         if (method === "POST") {
