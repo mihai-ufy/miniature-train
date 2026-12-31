@@ -1,12 +1,47 @@
 # miniature-train
-## Development stack (campaign R-4)
 
-Exact, standardized versions — do not change without a new campaign revision:
+miniature-train is a small TypeScript example project. Its entry point,
+`src/index.ts`, exports a `greet(name)` function that returns
+`` `Hello, <name>!` ``, and when run directly it prints `greet("world")`
+—that is, `Hello, world!`.
 
-| Tool | Version |
-| --- | --- |
-| Node.js | 24.13.0 |
-| TypeScript | 6.0.3 |
-| Bun | 1.4.5 |
+## Layout
 
-Pinned in `.nvmrc` / `.node-version` / `.tool-versions` (Node + Bun) and in `package.json` (`engines`, `packageManager`, `devDependencies.typescript`).
+- `src/` — source code, including the `greet` implementation in `src/index.ts`.
+- `test/` — tests, including `test/greet.test.ts`, which checks `greet`
+  against `node:test` and `node:assert`.
+
+## Install
+
+This project uses [Bun](https://bun.sh) `1.4.5` as its package manager
+(`packageManager: bun@1.4.5` in `package.json`):
+
+```sh
+bun install
+```
+
+## Run
+
+```sh
+bun run start
+```
+
+This runs the `start` script from `package.json`, which executes:
+
+```sh
+node src/index.ts
+```
+
+It prints `Hello, world!`.
+
+## Test
+
+```sh
+bun run test
+```
+
+This runs the `test` script from `package.json`, which executes:
+
+```sh
+tsx --test test/greet.test.ts
+```
