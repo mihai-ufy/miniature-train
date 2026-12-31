@@ -84,3 +84,17 @@ The list response carries `X-Total-Count: 1`. A non-integer or negative
 `limit`/`offset` (for example `?limit=-1`) returns `400`, and a
 `POST` with a missing, empty, or non-string field returns `400` with
 an `{"error": ...}` body.
+
+## Persistence and shutdown
+
+Trains created through the API are persisted to `src/data.json`
+(git-ignored runtime state, not source). The file is rewritten on every
+mutation and reloaded on startup, so trains survive a restart — check
+`GET /health` (`count`) or `GET /trains` after relaunching to confirm.
+A missing or corrupt file simply starts the store empty; delete
+`src/data.json` to reset to an empty timetable.
+
+`PORT` sets the listen port (default `3000`). On `SIGTERM`/`SIGINT` the
+server flushes the store, stops accepting new connections, and exits
+promptly (a second signal, or a drain that exceeds 5 seconds, forces an
+immediate exit) — so stopping it with `Ctrl-C` or `kill` loses no trains.
