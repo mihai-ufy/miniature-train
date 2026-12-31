@@ -45,3 +45,42 @@ This runs the `test` script from `package.json`, which executes:
 ```sh
 tsx --test test/greet.test.ts
 ```
+
+## API examples
+
+Running `bun run start` (see [Run](#run)) also serves a small JSON
+Train Timetable API on `http://127.0.0.1:3000` (set `PORT` to use a
+different port). All responses are JSON.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/health` | `{"status": "ok", "ok": true, "count": <stored trains>, "uptime": <seconds since start>}` |
+| `POST` | `/trains` | Create a train from `name`, `from`, `to`, and `departsAt` (all non-empty strings); returns `201` with the created train, including its generated `id`. |
+| `GET` | `/trains` | List trains. Optional exact-match filters `?from=<station>` and `?to=<station>` (combined with AND) and non-negative integer `limit`/`offset` pagination; the pre-pagination total is returned in the `X-Total-Count` header. |
+| `GET` | `/trains/:id` | Return one train, or `404` if the id is unknown. |
+| `GET` | `/stations` | Distinct `from`/`to` station names, in first-seen order. |
+
+Create a train, then list only departures from Portsmouth:
+
+```sh
+curl -s -X POST http://127.0.0.1:3000/trains \
+  -H 'content-type: application/json' \
+  -d '{"name": "Coastal Express", "from": "Portsmouth", "to": "Brighton", "departsAt": "2026-01-01T09:00:00Z"}'
+```
+
+```json
+{"id": "6c518441-a39c-4c2e-a54a-7585ae5ba701", "name": "Coastal Express", "from": "Portsmouth", "to": "Brighton", "departsAt": "2026-01-01T09:00:00Z"}
+```
+
+```sh
+curl -s -i 'http://127.0.0.1:3000/trains?from=Portsmouth'
+```
+
+```json
+[{"id": "6c518441-a39c-4c2e-a54a-7585ae5ba701", "name": "Coastal Express", "from": "Portsmouth", "to": "Brighton", "departsAt": "2026-01-01T09:00:00Z"}]
+```
+
+The list response carries `X-Total-Count: 1`. A non-integer or negative
+`limit`/`offset` (for example `?limit=-1`) returns `400`, and a
+`POST` with a missing, empty, or non-string field returns `400` with
+an `{"error": ...}` body.
