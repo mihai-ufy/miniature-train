@@ -6,6 +6,11 @@
 declare module "node:http" {
   export const createServer: any;
   export type Server = any;
+  export type ServerLike = {
+    close(callback?: (err?: Error) => void): void;
+    closeIdleConnections?(): void;
+    closeAllConnections?(): void;
+  };
   export type IncomingMessage = any;
   export type ServerResponse = any;
   export type RequestListener = any;
@@ -18,6 +23,10 @@ declare module "node:crypto" {
 declare var process: {
   env: Record<string, string | undefined>;
   argv: string[];
+  on(event: string, listener: (...args: unknown[]) => void): void;
+  once(event: string, listener: (...args: unknown[]) => void): void;
+  off(event: string, listener: (...args: unknown[]) => void): void;
+  exit(code?: number): never;
 };
 
 declare var Buffer: {
@@ -56,3 +65,7 @@ declare module "node:url" {
   export function fileURLToPath(url: unknown): string;
 }
 
+
+type TimerHandle = { unref?: () => void };
+declare function setTimeout(callback: () => void, ms?: number): TimerHandle;
+declare function clearTimeout(handle: TimerHandle): void;
