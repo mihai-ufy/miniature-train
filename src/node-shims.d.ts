@@ -37,3 +37,22 @@ declare var URL: {
     readonly searchParams: { get(name: string): string | null };
   };
 };
+
+declare module "node:fs" {
+  export function readFileSync(path: unknown, encoding: string): string;
+  export function writeFileSync(path: unknown, data: string, encoding: string): void;
+  export function renameSync(oldPath: unknown, newPath: unknown): void;
+  export function existsSync(path: unknown): boolean;
+  export function mkdtempSync(prefix: string): string;
+  export function rmSync(path: unknown, options: { recursive?: boolean; force?: boolean }): void;
+}
+
+declare module "node:path" {
+  export function dirname(path: string): string;
+  export function join(...parts: string[]): string;
+}
+
+declare module "node:url" {
+  export function fileURLToPath(url: unknown): string;
+}
+
