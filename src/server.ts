@@ -125,14 +125,25 @@ export function createHandler(store: TrainStore = createStore()) {
         return;
       }
 
-      if (segments[0] === "trains" && segments.length === 2 && method === "GET") {
-        const train = store.get(segments[1]);
-        if (!train) {
-          sendJson(res, 404, { error: "Train not found" });
+      if (segments[0] === "trains" && segments.length === 2) {
+        if (method === "GET") {
+          const train = store.get(segments[1]);
+          if (!train) {
+            sendJson(res, 404, { error: "Train not found" });
+            return;
+          }
+          sendJson(res, 200, train);
           return;
         }
-        sendJson(res, 200, train);
-        return;
+        if (method === "DELETE") {
+          if (!store.delete(segments[1])) {
+            sendJson(res, 404, { error: "Train not found" });
+            return;
+          }
+          res.writeHead(204);
+          res.end();
+          return;
+        }
       }
 
       if (method === "GET" && segments.length === 1 && segments[0] === "stations") {
