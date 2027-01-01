@@ -85,12 +85,27 @@ export function createHandler(store: TrainStore = createStore()) {
             });
             return;
           }
+          const archivedRaw = url.searchParams.get("archived");
+          let archived: boolean | undefined;
+          if (archivedRaw !== null) {
+            if (archivedRaw === "true") {
+              archived = true;
+            } else if (archivedRaw === "false") {
+              archived = false;
+            } else {
+              sendJson(res, 400, {
+                error: "Query parameter archived must be true or false",
+              });
+              return;
+            }
+          }
           const from = url.searchParams.get("from");
           const to = url.searchParams.get("to");
           const all = store
             .list()
             .filter(
               (train) =>
+                (archived === undefined || train.archived === archived) &&
                 (from === null || train.from === from) &&
                 (to === null || train.to === to),
             );
@@ -110,7 +125,7 @@ export function createHandler(store: TrainStore = createStore()) {
             sendJson(res, 400, { error: "Request body must be a JSON object" });
             return;
           }
-          const { name, from, to, departsAt } = body as Record<string, unknown>;
+          const { name, from, to, departsAt, archived } = body as Record<string, unknown>;
           if (!isNonEmptyString(name) || !isNonEmptyString(from) || !isNonEmptyString(to) || !isNonEmptyString(departsAt)) {
             sendJson(res, 400, {
               error: "Fields name, from, to, and departsAt are required and must be non-empty strings",
@@ -123,7 +138,13 @@ export function createHandler(store: TrainStore = createStore()) {
             });
             return;
           }
-          const train = store.create({ name, from, to, departsAt });
+          if (archived !== undefined && typeof archived !== "boolean") {
+            sendJson(res, 400, {
+              error: "Field archived must be a boolean when provided",
+            });
+            return;
+          }
+          const train = store.create({ name, from, to, departsAt, archived });
           sendJson(res, 201, train);
           return;
         }

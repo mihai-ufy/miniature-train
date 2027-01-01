@@ -9,6 +9,7 @@ export interface Train {
   from: string;
   to: string;
   departsAt: string;
+  archived: boolean;
 }
 
 export interface CreateTrainInput {
@@ -16,6 +17,7 @@ export interface CreateTrainInput {
   from: string;
   to: string;
   departsAt: string;
+  archived?: boolean;
 }
 
 /** Default persistence file: `data.json` next to this module (`src/`). */
@@ -29,9 +31,14 @@ function isTrain(value: unknown): value is Train {
     return false;
   }
   const candidate = value as Record<string, unknown>;
-  return [candidate.id, candidate.name, candidate.from, candidate.to, candidate.departsAt].every(
+  const stringFieldsOk = [candidate.id, candidate.name, candidate.from, candidate.to, candidate.departsAt].every(
     (field) => typeof field === "string",
   );
+  if (!stringFieldsOk) return false;
+  // Legacy entries written before the flag existed have no `archived`
+  // field; they are normalised to false on load. A present value must
+  // be a boolean.
+  return candidate.archived === undefined || typeof candidate.archived === "boolean";
 }
 
 /**
@@ -61,7 +68,7 @@ export class TrainStore {
       if (!Array.isArray(parsed)) return;
       for (const entry of parsed) {
         if (isTrain(entry)) {
-          this.trains.set(entry.id, entry);
+          this.trains.set(entry.id, { ...entry, archived: entry.archived ?? false });
         }
       }
     } catch {
@@ -78,7 +85,7 @@ export class TrainStore {
   }
 
   create(input: CreateTrainInput): Train {
-    const train: Train = { id: randomUUID(), ...input };
+    const train: Train = { id: randomUUID(), ...input, archived: input.archived ?? false };
     this.trains.set(train.id, train);
     this.persist();
     return train;
