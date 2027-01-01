@@ -261,3 +261,23 @@ test("other endpoints still work after DELETE /trains/:id", async () => {
   assert.strictEqual(parsed.status, "ok");
   assert.strictEqual(parsed.count, 1);
 });
+
+test("POST /trains returns 400 for each field over 200 characters", async () => {
+  for (const field of ["name", "from", "to", "departsAt"] as const) {
+    const res = await createTrain({ ...validTrain, [field]: "x".repeat(201) });
+    assert.strictEqual(res.status, 400, `expected 400 for ${field} with 201 characters`);
+    const parsed = (await res.json()) as Record<string, unknown>;
+    assert.strictEqual(typeof parsed.error, "string");
+  }
+  const list = (await (await fetch(`${base}/trains`)).json()) as unknown[];
+  assert.deepStrictEqual(list, []);
+});
+
+test("POST /trains returns 201 for each field of exactly 200 characters", async () => {
+  for (const field of ["name", "from", "to", "departsAt"] as const) {
+    const res = await createTrain({ ...validTrain, [field]: "x".repeat(200) });
+    assert.strictEqual(res.status, 201, `expected 201 for ${field} with 200 characters`);
+    const train = (await res.json()) as Record<string, unknown>;
+    assert.strictEqual(train[field], "x".repeat(200));
+  }
+});
