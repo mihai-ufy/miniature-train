@@ -57,6 +57,14 @@ export function createHandler(store: TrainStore = createStore()) {
       const segments = pathname.split("/").filter(Boolean).map(decodeURIComponent);
       const method = req.method ?? "GET";
 
+      if (method === "GET" && segments.length === 1 && segments[0] === "meta") {
+        sendJson(res, 200, {
+          service: "miniature-train",
+          version: "1.0.0",
+        });
+        return;
+      }
+
       if (method === "GET" && segments.length === 1 && segments[0] === "health") {
         sendJson(res, 200, {
           status: "ok",
