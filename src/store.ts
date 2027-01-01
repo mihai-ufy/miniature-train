@@ -92,6 +92,15 @@ export class TrainStore {
     return this.trains.get(id);
   }
 
+  /** Remove a train. Returns true if it existed. Persists when configured. */
+  delete(id: string): boolean {
+    const removed = this.trains.delete(id);
+    if (removed) {
+      this.persist();
+    }
+    return removed;
+  }
+
   /** Distinct `from`/`to` values, in first-seen order. */
   stations(): string[] {
     const seen = new Set<string>();

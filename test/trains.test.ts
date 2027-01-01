@@ -218,3 +218,46 @@ test("GET /trains filters compose with limit/offset pagination", async () => {
   assert.deepStrictEqual(first.names, ["Coastal Express"]);
   assert.strictEqual(first.total, "2");
 });
+
+test("DELETE /trains/:id returns 204 with no body and subsequent GET returns 404", async () => {
+  const created = (await (await createTrain(validTrain)).json()) as Record<string, unknown>;
+
+  const res = await fetch(`${base}/trains/${created.id as string}`, { method: "DELETE" });
+  assert.strictEqual(res.status, 204);
+  assert.strictEqual(await res.text(), "");
+
+  const after = await fetch(`${base}/trains/${created.id as string}`);
+  assert.strictEqual(after.status, 404);
+
+  // Deleting again is now an unknown id.
+  const again = await fetch(`${base}/trains/${created.id as string}`, { method: "DELETE" });
+  assert.strictEqual(again.status, 404);
+});
+
+test("DELETE /trains/:id returns 404 on unknown id", async () => {
+  const res = await fetch(`${base}/trains/does-not-exist`, { method: "DELETE" });
+  assert.strictEqual(res.status, 404);
+  const parsed = (await res.json()) as Record<string, unknown>;
+  assert.strictEqual(typeof parsed.error, "string");
+});
+
+test("other endpoints still work after DELETE /trains/:id", async () => {
+  const created = (await (await createTrain(validTrain)).json()) as Record<string, unknown>;
+  await createTrain({ ...validTrain, name: "Hill Line", from: "Brighton", to: "London" });
+
+  const del = await fetch(`${base}/trains/${created.id as string}`, { method: "DELETE" });
+  assert.strictEqual(del.status, 204);
+  assert.strictEqual(await del.text(), "");
+
+  const listRes = await fetch(`${base}/trains`);
+  assert.strictEqual(listRes.status, 200);
+  const list = (await listRes.json()) as Record<string, unknown>[];
+  assert.strictEqual(list.length, 1);
+  assert.strictEqual(list[0].name, "Hill Line");
+
+  const health = await fetch(`${base}/health`);
+  assert.strictEqual(health.status, 200);
+  const parsed = (await health.json()) as Record<string, unknown>;
+  assert.strictEqual(parsed.status, "ok");
+  assert.strictEqual(parsed.count, 1);
+});
