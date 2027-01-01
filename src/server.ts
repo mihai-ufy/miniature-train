@@ -117,6 +117,12 @@ export function createHandler(store: TrainStore = createStore()) {
             });
             return;
           }
+          if (name.length > 200 || from.length > 200 || to.length > 200 || departsAt.length > 200) {
+            sendJson(res, 400, {
+              error: "Fields name, from, to, and departsAt must be at most 200 characters",
+            });
+            return;
+          }
           const train = store.create({ name, from, to, departsAt });
           sendJson(res, 201, train);
           return;
