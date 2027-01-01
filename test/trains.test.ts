@@ -281,3 +281,81 @@ test("POST /trains returns 201 for each field of exactly 200 characters", async 
     assert.strictEqual(train[field], "x".repeat(200));
   }
 });
+
+test("POST /trains defaults archived to false and accepts an explicit boolean", async () => {
+  const defaulted = (await (await createTrain(validTrain)).json()) as Record<string, unknown>;
+  assert.strictEqual(defaulted.archived, false);
+
+  const archived = (await (
+    await createTrain({ ...validTrain, name: "Old Line", archived: true })
+  ).json()) as Record<string, unknown>;
+  assert.strictEqual(archived.archived, true);
+
+  const explicitFalse = (await (
+    await createTrain({ ...validTrain, name: "New Line", archived: false })
+  ).json()) as Record<string, unknown>;
+  assert.strictEqual(explicitFalse.archived, false);
+});
+
+test("POST /trains returns 400 for a non-boolean archived flag and stores nothing", async () => {
+  for (const archived of ["true", 1, 0, null, {}, []]) {
+    const res = await createTrain({ ...validTrain, archived });
+    assert.strictEqual(res.status, 400, `expected 400 for archived=${JSON.stringify(archived)}`);
+    const parsed = (await res.json()) as Record<string, unknown>;
+    assert.strictEqual(typeof parsed.error, "string");
+  }
+  const list = (await (await fetch(`${base}/trains`)).json()) as unknown[];
+  assert.deepStrictEqual(list, []);
+});
+
+test("GET /trains?archived=true returns only archived trains", async () => {
+  await createTrain(validTrain);
+  await createTrain({ ...validTrain, name: "Old Line", archived: true });
+  await createTrain({ ...validTrain, name: "Older Line", from: "London", to: "York", archived: true });
+
+  const { status, total, names } = await listNames("?archived=true");
+  assert.strictEqual(status, 200);
+  assert.deepStrictEqual(names, ["Old Line", "Older Line"]);
+  assert.strictEqual(total, "2");
+});
+
+test("GET /trains?archived=false returns only unarchived trains", async () => {
+  await createTrain(validTrain);
+  await createTrain({ ...validTrain, name: "Old Line", archived: true });
+  await createTrain({ ...validTrain, name: "Hill Line", from: "Brighton", to: "London" });
+
+  const { status, total, names } = await listNames("?archived=false");
+  assert.strictEqual(status, 200);
+  assert.deepStrictEqual(names, ["Coastal Express", "Hill Line"]);
+  assert.strictEqual(total, "2");
+});
+
+test("GET /trains?archived= combines with from/to and pagination", async () => {
+  await createTrain(validTrain); // Portsmouth -> Brighton, unarchived
+  await createTrain({ ...validTrain, name: "Old Portsmouth", archived: true });
+  await createTrain({ ...validTrain, name: "Old Brighton", from: "Brighton", to: "London", archived: true });
+  await createTrain({ ...validTrain, name: "Hill Line", from: "Brighton", to: "London" });
+
+  const combined = await listNames("?archived=true&from=Portsmouth");
+  assert.deepStrictEqual(combined.names, ["Old Portsmouth"]);
+  assert.strictEqual(combined.total, "1");
+
+  const paged = await listNames("?archived=true&limit=1&offset=1");
+  assert.deepStrictEqual(paged.names, ["Old Brighton"]);
+  assert.strictEqual(paged.total, "2");
+
+  // Without the archived filter, all four trains are still listed.
+  const all = await listNames();
+  assert.strictEqual(all.names.length, 4);
+  assert.strictEqual(all.total, "4");
+});
+
+test("GET /trains returns 400 for a non-boolean archived query value", async () => {
+  await createTrain(validTrain);
+  for (const value of ["yes", "1", "TRUE", "", "0"]) {
+    const res = await fetch(`${base}/trains?archived=${value}`);
+    assert.strictEqual(res.status, 400, `expected 400 for archived=${value}`);
+    const parsed = (await res.json()) as Record<string, unknown>;
+    assert.strictEqual(typeof parsed.error, "string");
+  }
+});
