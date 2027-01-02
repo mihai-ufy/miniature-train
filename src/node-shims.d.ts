@@ -21,6 +21,7 @@ declare module "node:crypto" {
 }
 
 declare var process: {
+  uptime(): number;
   env: Record<string, string | undefined>;
   argv: string[];
   on(event: string, listener: (...args: unknown[]) => void): void;
