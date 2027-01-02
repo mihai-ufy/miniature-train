@@ -128,6 +128,33 @@ export function createHandler(store: TrainStore = createStore()) {
             });
             return;
           }
+          const departsOnRaw = url.searchParams.get("departsOn");
+          let departsOn: string | undefined;
+          if (departsOnRaw !== null) {
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(departsOnRaw)) {
+              sendJson(res, 400, {
+                error: "Query parameter departsOn must be a valid YYYY-MM-DD date",
+              });
+              return;
+            }
+            const [year, month, day] = departsOnRaw.split("-").map(Number);
+            // Reject impossible calendar dates (month 13, February 30,
+            // ...): round-trip through a UTC date and compare components.
+            // setUTCFullYear avoids Date.UTC mapping years 0-99 to 1900+.
+            const candidate = new Date(0);
+            candidate.setUTCFullYear(year, month - 1, day);
+            if (
+              candidate.getUTCFullYear() !== year ||
+              candidate.getUTCMonth() !== month - 1 ||
+              candidate.getUTCDate() !== day
+            ) {
+              sendJson(res, 400, {
+                error: "Query parameter departsOn must be a valid YYYY-MM-DD date",
+              });
+              return;
+            }
+            departsOn = departsOnRaw;
+          }
           const sortRaw = url.searchParams.get("sort");
           let sort: "name" | "departsAt" | undefined;
           if (sortRaw !== null) {
@@ -153,6 +180,10 @@ export function createHandler(store: TrainStore = createStore()) {
                 (to === null || train.to === to) &&
                 (departsAfter === undefined || Date.parse(train.departsAt) > departsAfter) &&
                 (departsBefore === undefined || Date.parse(train.departsAt) < departsBefore) &&
+                (departsOn === undefined ||
+                  (!Number.isNaN(Date.parse(train.departsAt)) &&
+                    new Date(Date.parse(train.departsAt)).toISOString().slice(0, 10) ===
+                      departsOn)) &&
                 (searchTerm === undefined ||
                   train.name.toLowerCase().includes(searchTerm) ||
                   train.from.toLowerCase().includes(searchTerm) ||
