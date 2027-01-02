@@ -128,6 +128,18 @@ export function createHandler(store: TrainStore = createStore()) {
             });
             return;
           }
+          const sortRaw = url.searchParams.get("sort");
+          let sort: "name" | "departsAt" | undefined;
+          if (sortRaw !== null) {
+            if (sortRaw === "name" || sortRaw === "departsAt") {
+              sort = sortRaw;
+            } else {
+              sendJson(res, 400, {
+                error: "Query parameter sort must be name or departsAt",
+              });
+              return;
+            }
+          }
           const from = url.searchParams.get("from");
           const to = url.searchParams.get("to");
           const search = url.searchParams.get("search");
@@ -146,11 +158,27 @@ export function createHandler(store: TrainStore = createStore()) {
                   train.from.toLowerCase().includes(searchTerm) ||
                   train.to.toLowerCase().includes(searchTerm)),
             );
+          // Sort the filtered list before pagination so X-Total-Count
+          // still reports the filtered, pre-pagination count. Absent
+          // sort keeps the existing insertion order. Array.prototype.sort
+          // is stable, so equal keys keep their relative order.
+          const sorted =
+            sort === undefined
+              ? all
+              : [...all].sort((a, b) =>
+                  sort === "name"
+                    ? a.name < b.name
+                      ? -1
+                      : a.name > b.name
+                        ? 1
+                        : 0
+                    : Date.parse(a.departsAt) - Date.parse(b.departsAt),
+                );
           const start = offset.value ?? 0;
           const page =
             limit.value === undefined
-              ? all.slice(start)
-              : all.slice(start, start + limit.value);
+              ? sorted.slice(start)
+              : sorted.slice(start, start + limit.value);
           // Body shape is unchanged (a plain array); the pre-pagination
           // total travels in the X-Total-Count header.
           sendJson(res, 200, page, { "x-total-count": String(all.length) });
