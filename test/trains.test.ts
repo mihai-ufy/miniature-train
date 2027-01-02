@@ -281,3 +281,224 @@ test("POST /trains returns 201 for each field of exactly 200 characters", async 
     assert.strictEqual(train[field], "x".repeat(200));
   }
 });
+
+test("POST /trains defaults archived to false and accepts an explicit boolean", async () => {
+  const defaulted = (await (await createTrain(validTrain)).json()) as Record<string, unknown>;
+  assert.strictEqual(defaulted.archived, false);
+
+  const archived = (await (
+    await createTrain({ ...validTrain, name: "Old Line", archived: true })
+  ).json()) as Record<string, unknown>;
+  assert.strictEqual(archived.archived, true);
+
+  const explicitFalse = (await (
+    await createTrain({ ...validTrain, name: "New Line", archived: false })
+  ).json()) as Record<string, unknown>;
+  assert.strictEqual(explicitFalse.archived, false);
+});
+
+test("POST /trains returns 400 for a non-boolean archived flag and stores nothing", async () => {
+  for (const archived of ["true", 1, 0, null, {}, []]) {
+    const res = await createTrain({ ...validTrain, archived });
+    assert.strictEqual(res.status, 400, `expected 400 for archived=${JSON.stringify(archived)}`);
+    const parsed = (await res.json()) as Record<string, unknown>;
+    assert.strictEqual(typeof parsed.error, "string");
+  }
+  const list = (await (await fetch(`${base}/trains`)).json()) as unknown[];
+  assert.deepStrictEqual(list, []);
+});
+
+test("GET /trains?archived=true returns only archived trains", async () => {
+  await createTrain(validTrain);
+  await createTrain({ ...validTrain, name: "Old Line", archived: true });
+  await createTrain({ ...validTrain, name: "Older Line", from: "London", to: "York", archived: true });
+
+  const { status, total, names } = await listNames("?archived=true");
+  assert.strictEqual(status, 200);
+  assert.deepStrictEqual(names, ["Old Line", "Older Line"]);
+  assert.strictEqual(total, "2");
+});
+
+test("GET /trains?archived=false returns only unarchived trains", async () => {
+  await createTrain(validTrain);
+  await createTrain({ ...validTrain, name: "Old Line", archived: true });
+  await createTrain({ ...validTrain, name: "Hill Line", from: "Brighton", to: "London" });
+
+  const { status, total, names } = await listNames("?archived=false");
+  assert.strictEqual(status, 200);
+  assert.deepStrictEqual(names, ["Coastal Express", "Hill Line"]);
+  assert.strictEqual(total, "2");
+});
+
+test("GET /trains?archived= combines with from/to and pagination", async () => {
+  await createTrain(validTrain); // Portsmouth -> Brighton, unarchived
+  await createTrain({ ...validTrain, name: "Old Portsmouth", archived: true });
+  await createTrain({ ...validTrain, name: "Old Brighton", from: "Brighton", to: "London", archived: true });
+  await createTrain({ ...validTrain, name: "Hill Line", from: "Brighton", to: "London" });
+
+  const combined = await listNames("?archived=true&from=Portsmouth");
+  assert.deepStrictEqual(combined.names, ["Old Portsmouth"]);
+  assert.strictEqual(combined.total, "1");
+
+  const paged = await listNames("?archived=true&limit=1&offset=1");
+  assert.deepStrictEqual(paged.names, ["Old Brighton"]);
+  assert.strictEqual(paged.total, "2");
+
+  // Without the archived filter, all four trains are still listed.
+  const all = await listNames();
+  assert.strictEqual(all.names.length, 4);
+  assert.strictEqual(all.total, "4");
+});
+
+test("GET /trains returns 400 for a non-boolean archived query value", async () => {
+  await createTrain(validTrain);
+  for (const value of ["yes", "1", "TRUE", "", "0"]) {
+    const res = await fetch(`${base}/trains?archived=${value}`);
+    assert.strictEqual(res.status, 400, `expected 400 for archived=${value}`);
+    const parsed = (await res.json()) as Record<string, unknown>;
+    assert.strictEqual(typeof parsed.error, "string");
+  }
+});
+
+async function seedDateTrains(): Promise<void> {
+  await createTrain({ ...validTrain, name: "Early", departsAt: "2026-01-01T08:00:00Z" }); // Portsmouth -> Brighton
+  await createTrain({ ...validTrain, name: "Mid", to: "London", departsAt: "2026-01-01T09:00:00Z" }); // Portsmouth -> London
+  await createTrain({ ...validTrain, name: "Late", from: "Brighton", to: "London", departsAt: "2026-01-01T10:00:00Z" }); // Brighton -> London
+  await createTrain({ ...validTrain, name: "Latest", from: "Brighton", to: "Portsmouth", departsAt: "2026-01-01T11:00:00Z" }); // Brighton -> Portsmouth
+}
+
+test("GET /trains?departsAfter= returns only strictly later trains", async () => {
+  await seedDateTrains();
+  const { status, total, names } = await listNames("?departsAfter=2026-01-01T09:00:00Z");
+  assert.strictEqual(status, 200);
+  // Mid departs exactly at the bound and is excluded.
+  assert.deepStrictEqual(names, ["Late", "Latest"]);
+  assert.strictEqual(total, "2");
+
+  const earlierBound = await listNames("?departsAfter=2026-01-01T08:00:00Z");
+  assert.deepStrictEqual(earlierBound.names, ["Mid", "Late", "Latest"]);
+  assert.strictEqual(earlierBound.total, "3");
+});
+
+test("GET /trains?departsBefore= returns only strictly earlier trains", async () => {
+  await seedDateTrains();
+  const { status, total, names } = await listNames("?departsBefore=2026-01-01T10:00:00Z");
+  assert.strictEqual(status, 200);
+  // Late departs exactly at the bound and is excluded.
+  assert.deepStrictEqual(names, ["Early", "Mid"]);
+  assert.strictEqual(total, "2");
+
+  const laterBound = await listNames("?departsBefore=2026-01-01T11:00:00Z");
+  assert.deepStrictEqual(laterBound.names, ["Early", "Mid", "Late"]);
+  assert.strictEqual(laterBound.total, "3");
+});
+
+test("GET /trains?departsAfter=&departsBefore= returns only trains strictly inside the window", async () => {
+  await seedDateTrains();
+  const { status, total, names } = await listNames(
+    "?departsAfter=2026-01-01T08:00:00Z&departsBefore=2026-01-01T11:00:00Z",
+  );
+  assert.strictEqual(status, 200);
+  // Early and Latest depart exactly at the bounds and are excluded.
+  assert.deepStrictEqual(names, ["Mid", "Late"]);
+  assert.strictEqual(total, "2");
+
+  const narrow = await listNames(
+    "?departsAfter=2026-01-01T08:00:00Z&departsBefore=2026-01-01T10:00:00Z",
+  );
+  assert.deepStrictEqual(narrow.names, ["Mid"]);
+  assert.strictEqual(narrow.total, "1");
+});
+
+test("GET /trains date bounds combine with from/to and archived filters", async () => {
+  await seedDateTrains();
+  await createTrain({
+    ...validTrain,
+    name: "Archived Latest",
+    to: "London",
+    departsAt: "2026-01-01T12:00:00Z",
+    archived: true,
+  });
+
+  const fromCombo = await listNames("?departsAfter=2026-01-01T08:00:00Z&from=Brighton");
+  assert.deepStrictEqual(fromCombo.names, ["Late", "Latest"]);
+  assert.strictEqual(fromCombo.total, "2");
+
+  const toCombo = await listNames("?departsBefore=2026-01-01T10:00:00Z&to=London");
+  assert.deepStrictEqual(toCombo.names, ["Mid"]);
+  assert.strictEqual(toCombo.total, "1");
+
+  const archivedCombo = await listNames("?departsAfter=2026-01-01T11:00:00Z&archived=true");
+  assert.deepStrictEqual(archivedCombo.names, ["Archived Latest"]);
+  assert.strictEqual(archivedCombo.total, "1");
+
+  const archivedExcludes = await listNames("?departsAfter=2026-01-01T08:00:00Z&archived=true");
+  assert.deepStrictEqual(archivedExcludes.names, ["Archived Latest"]);
+  assert.strictEqual(archivedExcludes.total, "1");
+});
+
+test("GET /trains date bounds are strict against a created train's own departsAt", async () => {
+  const created = (await (await createTrain({
+    ...validTrain,
+    name: "Boundary",
+    departsAt: "2026-02-02T12:00:00Z",
+  })).json()) as Record<string, unknown>;
+  const departsAt = created.departsAt as string;
+  assert.strictEqual(departsAt, "2026-02-02T12:00:00Z");
+
+  const minuteMs = 60_000;
+  const oneBefore = new Date(Date.parse(departsAt) - minuteMs).toISOString();
+  const oneAfter = new Date(Date.parse(departsAt) + minuteMs).toISOString();
+
+  const afterExact = await listNames(`?departsAfter=${encodeURIComponent(departsAt)}`);
+  assert.deepStrictEqual(afterExact.names, []);
+  assert.strictEqual(afterExact.total, "0");
+
+  const beforeExact = await listNames(`?departsBefore=${encodeURIComponent(departsAt)}`);
+  assert.deepStrictEqual(beforeExact.names, []);
+  assert.strictEqual(beforeExact.total, "0");
+
+  const afterOneBefore = await listNames(`?departsAfter=${encodeURIComponent(oneBefore)}`);
+  assert.deepStrictEqual(afterOneBefore.names, ["Boundary"]);
+  assert.strictEqual(afterOneBefore.total, "1");
+
+  const beforeOneAfter = await listNames(`?departsBefore=${encodeURIComponent(oneAfter)}`);
+  assert.deepStrictEqual(beforeOneAfter.names, ["Boundary"]);
+  assert.strictEqual(beforeOneAfter.total, "1");
+});
+
+test("GET /trains returns 400 for malformed departsAfter/departsBefore values", async () => {
+  await createTrain(validTrain);
+  for (const query of [
+    "?departsAfter=not-a-date",
+    "?departsBefore=not-a-date",
+    "?departsAfter=",
+    "?departsBefore=2026-13-45T99:99:99Z",
+    "?departsAfter=not-a-date&departsBefore=2026-01-01T10:00:00Z",
+  ]) {
+    const res = await fetch(`${base}/trains${query}`);
+    assert.strictEqual(res.status, 400, `expected 400 for ${query}`);
+    const parsed = (await res.json()) as Record<string, unknown>;
+    assert.strictEqual(typeof parsed.error, "string");
+    assert.ok(!Array.isArray(parsed), `expected JSON error object, not a train array, for ${query}`);
+  }
+});
+
+test("GET /trains paginates a date-filtered set with X-Total-Count as the filtered count", async () => {
+  await seedDateTrains();
+  // departsAfter=08:00 leaves Mid, Late, Latest (Early excluded).
+  const firstPage = await listNames("?departsAfter=2026-01-01T08:00:00Z&limit=2");
+  assert.strictEqual(firstPage.status, 200);
+  assert.deepStrictEqual(firstPage.names, ["Mid", "Late"]);
+  assert.strictEqual(firstPage.total, "3");
+
+  const secondPage = await listNames("?departsAfter=2026-01-01T08:00:00Z&limit=2&offset=2");
+  assert.deepStrictEqual(secondPage.names, ["Latest"]);
+  assert.strictEqual(secondPage.total, "3");
+
+  const windowPage = await listNames(
+    "?departsAfter=2026-01-01T08:00:00Z&departsBefore=2026-01-01T11:00:00Z&limit=1&offset=1",
+  );
+  assert.deepStrictEqual(windowPage.names, ["Late"]);
+  assert.strictEqual(windowPage.total, "2");
+});
