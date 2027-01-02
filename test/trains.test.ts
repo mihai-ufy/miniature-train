@@ -660,3 +660,63 @@ test("non-GET requests on /stats fall through to 404", async () => {
     assert.strictEqual(typeof parsed.error, "string");
   }
 });
+
+test("GET /trains?sort=name returns trains in ascending name order", async () => {
+  await createTrain({ ...validTrain, name: "Zebra Line" });
+  await createTrain({ ...validTrain, name: "Alpha Express" });
+  await createTrain({ ...validTrain, name: "Midway Train" });
+
+  const { status, total, names } = await listNames("?sort=name");
+  assert.strictEqual(status, 200);
+  assert.deepStrictEqual(names, ["Alpha Express", "Midway Train", "Zebra Line"]);
+  assert.strictEqual(total, "3");
+
+  // Without sort, the existing insertion order is preserved.
+  const unsorted = await listNames();
+  assert.deepStrictEqual(unsorted.names, ["Zebra Line", "Alpha Express", "Midway Train"]);
+  assert.strictEqual(unsorted.total, "3");
+});
+
+test("GET /trains?sort=departsAt returns trains in ascending departure-time order", async () => {
+  await createTrain({ ...validTrain, name: "Late", departsAt: "2026-01-01T11:00:00Z" });
+  await createTrain({ ...validTrain, name: "Early", departsAt: "2026-01-01T08:00:00Z" });
+  await createTrain({ ...validTrain, name: "Mid", departsAt: "2026-01-01T09:30:00Z" });
+
+  const { status, total, names } = await listNames("?sort=departsAt");
+  assert.strictEqual(status, 200);
+  assert.deepStrictEqual(names, ["Early", "Mid", "Late"]);
+  assert.strictEqual(total, "3");
+});
+
+test("GET /trains returns 400 for an invalid sort value", async () => {
+  await createTrain(validTrain);
+  for (const value of ["NAME", "departures", "from", "to", "asc", ""]) {
+    const res = await fetch(`${base}/trains?sort=${encodeURIComponent(value)}`);
+    assert.strictEqual(res.status, 400, `expected 400 for sort=${value}`);
+    const parsed = (await res.json()) as Record<string, unknown>;
+    assert.strictEqual(typeof parsed.error, "string");
+    assert.ok(!Array.isArray(parsed), `expected JSON error object, not a train array, for sort=${value}`);
+  }
+});
+
+test("GET /trains paginates a sorted set with X-Total-Count as the filtered count", async () => {
+  await createTrain({ ...validTrain, name: "Zebra Line", departsAt: "2026-01-01T11:00:00Z" });
+  await createTrain({ ...validTrain, name: "Alpha Express", departsAt: "2026-01-01T08:00:00Z" });
+  await createTrain({ ...validTrain, name: "Midway Train", departsAt: "2026-01-01T09:30:00Z" });
+  await createTrain({ ...validTrain, name: "Excluded", from: "Brighton", to: "York", departsAt: "2026-01-01T07:00:00Z" });
+
+  // Sort is applied after the from=Portsmouth filter and before the
+  // limit/offset slice, so the excluded train never enters the count.
+  const firstPage = await listNames("?from=Portsmouth&sort=name&limit=2");
+  assert.strictEqual(firstPage.status, 200);
+  assert.deepStrictEqual(firstPage.names, ["Alpha Express", "Midway Train"]);
+  assert.strictEqual(firstPage.total, "3");
+
+  const secondPage = await listNames("?from=Portsmouth&sort=name&limit=2&offset=2");
+  assert.deepStrictEqual(secondPage.names, ["Zebra Line"]);
+  assert.strictEqual(secondPage.total, "3");
+
+  const byDeparture = await listNames("?from=Portsmouth&sort=departsAt&limit=2&offset=1");
+  assert.deepStrictEqual(byDeparture.names, ["Midway Train", "Zebra Line"]);
+  assert.strictEqual(byDeparture.total, "3");
+});
