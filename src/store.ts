@@ -99,6 +99,18 @@ export class TrainStore {
     return this.trains.get(id);
   }
 
+  /** Set only the archived flag, leaving every other field untouched.
+   * Returns the updated train, or undefined for an unknown id.
+   * Persists when configured. */
+  setArchived(id: string, archived: boolean): Train | undefined {
+    const train = this.trains.get(id);
+    if (train === undefined) return undefined;
+    const updated: Train = { ...train, archived };
+    this.trains.set(id, updated);
+    this.persist();
+    return updated;
+  }
+
   /** Remove a train. Returns true if it existed. Persists when configured. */
   delete(id: string): boolean {
     const removed = this.trains.delete(id);

@@ -720,3 +720,138 @@ test("GET /trains paginates a sorted set with X-Total-Count as the filtered coun
   assert.deepStrictEqual(byDeparture.names, ["Midway Train", "Zebra Line"]);
   assert.strictEqual(byDeparture.total, "3");
 });
+
+async function patchTrain(id: string, body: unknown, raw?: string) {
+  return fetch(`${base}/trains/${id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: raw ?? JSON.stringify(body),
+  });
+}
+
+test("PATCH /trains/:id with archived true returns 200 and only changes the flag", async () => {
+  const created = (await (await createTrain(validTrain)).json()) as Record<string, unknown>;
+  const res = await patchTrain(created.id as string, { archived: true });
+  assert.strictEqual(res.status, 200);
+  const updated = (await res.json()) as Record<string, unknown>;
+  assert.strictEqual(updated.id, created.id);
+  assert.strictEqual(updated.archived, true);
+  // Every other field untouched.
+  assert.deepStrictEqual(updated, { ...created, archived: true });
+
+  const fetched = (await (await fetch(`${base}/trains/${created.id as string}`)).json()) as Record<string, unknown>;
+  assert.deepStrictEqual(fetched, updated);
+});
+
+test("PATCH /trains/:id with archived false returns 200 and only changes the flag", async () => {
+  const created = (await (await createTrain({ ...validTrain, archived: true })).json()) as Record<string, unknown>;
+  assert.strictEqual(created.archived, true);
+  const res = await patchTrain(created.id as string, { archived: false });
+  assert.strictEqual(res.status, 200);
+  const updated = (await res.json()) as Record<string, unknown>;
+  assert.strictEqual(updated.archived, false);
+  assert.deepStrictEqual(updated, { ...created, archived: false });
+
+  const fetched = (await (await fetch(`${base}/trains/${created.id as string}`)).json()) as Record<string, unknown>;
+  assert.deepStrictEqual(fetched, updated);
+});
+
+test("PATCH /trains/:id returns 400 for a non-boolean archived value", async () => {
+  const created = (await (await createTrain(validTrain)).json()) as Record<string, unknown>;
+  for (const archived of ["true", "false", 1, 0, null, {}, []]) {
+    const res = await patchTrain(created.id as string, { archived });
+    assert.strictEqual(res.status, 400, `expected 400 for archived=${JSON.stringify(archived)}`);
+    const parsed = (await res.json()) as Record<string, unknown>;
+    assert.strictEqual(typeof parsed.error, "string");
+  }
+  // Missing archived.
+  const missing = await patchTrain(created.id as string, {});
+  assert.strictEqual(missing.status, 400);
+  assert.strictEqual(typeof ((await missing.json()) as Record<string, unknown>).error, "string");
+
+  // Non-object / malformed bodies.
+  for (const raw of ["{not json", "[true]", '"true"', "42", ""]) {
+    const res = await patchTrain(created.id as string, null, raw);
+    assert.strictEqual(res.status, 400, `expected 400 for body ${JSON.stringify(raw)}`);
+    const parsed = (await res.json()) as Record<string, unknown>;
+    assert.strictEqual(typeof parsed.error, "string");
+  }
+  // The stored train is unchanged.
+  const fetched = (await (await fetch(`${base}/trains/${created.id as string}`)).json()) as Record<string, unknown>;
+  assert.deepStrictEqual(fetched, created);
+});
+
+test("PATCH /trains/:id returns 404 for an unknown id with a valid body", async () => {
+  const res = await patchTrain("does-not-exist", { archived: true });
+  assert.strictEqual(res.status, 404);
+  const parsed = (await res.json()) as Record<string, unknown>;
+  assert.strictEqual(typeof parsed.error, "string");
+});
+
+async function seedDepartsOnTrains(): Promise<void> {
+  // All on 2026-01-01 UTC except the offset-trap one, which is
+  // 2025-12-31T23:30:00Z == 2026-01-01T01:30:00+02:00 (local Jan 1,
+  // UTC Dec 31) and the next-day one.
+  await createTrain({ ...validTrain, name: "Early", departsAt: "2026-01-01T00:30:00Z" });
+  await createTrain({ ...validTrain, name: "Mid", to: "London", departsAt: "2026-01-01T09:00:00Z" });
+  await createTrain({ ...validTrain, name: "Late", from: "Brighton", to: "London", departsAt: "2026-01-01T23:59:59Z" });
+  await createTrain({ ...validTrain, name: "Next Day", from: "Brighton", to: "Portsmouth", departsAt: "2026-01-02T00:00:00Z" });
+  await createTrain({ ...validTrain, name: "Offset Trap", departsAt: "2026-01-01T01:30:00+02:00" });
+  await createTrain({ ...validTrain, name: "Previous Day", departsAt: "2025-12-31T12:00:00Z" });
+}
+
+test("GET /trains?departsOn= returns only trains on that UTC calendar date", async () => {
+  await seedDepartsOnTrains();
+  const { status, total, names } = await listNames("?departsOn=2026-01-01");
+  assert.strictEqual(status, 200);
+  assert.deepStrictEqual(names, ["Early", "Mid", "Late"]);
+  assert.strictEqual(total, "3");
+
+  // The offset-trap train is on 2025-12-31 in UTC, not 2026-01-01.
+  const prev = await listNames("?departsOn=2025-12-31");
+  assert.deepStrictEqual(prev.names, ["Offset Trap", "Previous Day"]);
+  assert.strictEqual(prev.total, "2");
+
+  const next = await listNames("?departsOn=2026-01-02");
+  assert.deepStrictEqual(next.names, ["Next Day"]);
+  assert.strictEqual(next.total, "1");
+
+  const empty = await listNames("?departsOn=2026-01-03");
+  assert.deepStrictEqual(empty.names, []);
+  assert.strictEqual(empty.total, "0");
+});
+
+test("GET /trains?departsOn= combines with from/to and applies before pagination", async () => {
+  await seedDepartsOnTrains();
+
+  const fromCombo = await listNames("?departsOn=2026-01-01&from=Brighton");
+  assert.deepStrictEqual(fromCombo.names, ["Late"]);
+  assert.strictEqual(fromCombo.total, "1");
+
+  const toCombo = await listNames("?departsOn=2026-01-01&to=London");
+  assert.deepStrictEqual(toCombo.names, ["Mid", "Late"]);
+  assert.strictEqual(toCombo.total, "2");
+
+  const both = await listNames("?departsOn=2026-01-01&from=Portsmouth&to=London");
+  assert.deepStrictEqual(both.names, ["Mid"]);
+  assert.strictEqual(both.total, "1");
+
+  // X-Total-Count is the filtered count, before the limit/offset slice.
+  const firstPage = await listNames("?departsOn=2026-01-01&limit=2");
+  assert.deepStrictEqual(firstPage.names, ["Early", "Mid"]);
+  assert.strictEqual(firstPage.total, "3");
+  const secondPage = await listNames("?departsOn=2026-01-01&limit=2&offset=2");
+  assert.deepStrictEqual(secondPage.names, ["Late"]);
+  assert.strictEqual(secondPage.total, "3");
+});
+
+test("GET /trains returns 400 for a malformed departsOn value", async () => {
+  await createTrain(validTrain);
+  for (const value of ["not-a-date", "2026-13-01", "2026-02-30", "2026-1-01", "2026-01-1", "2026/01/01", "", "2026-01-01T09:00:00Z", "2026-01-01 09:00"]) {
+    const res = await fetch(`${base}/trains?departsOn=${encodeURIComponent(value)}`);
+    assert.strictEqual(res.status, 400, `expected 400 for departsOn=${JSON.stringify(value)}`);
+    const parsed = (await res.json()) as Record<string, unknown>;
+    assert.strictEqual(typeof parsed.error, "string");
+    assert.ok(!Array.isArray(parsed), `expected JSON error object, not a train array, for departsOn=${value}`);
+  }
+});

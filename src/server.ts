@@ -128,6 +128,25 @@ export function createHandler(store: TrainStore = createStore()) {
             });
             return;
           }
+          const departsOnRaw = url.searchParams.get("departsOn");
+          let departsOn: string | undefined;
+          if (departsOnRaw !== null) {
+            // Strict YYYY-MM-DD: reject malformed values such as
+            // "2026-1-1", "2026-13-01", "2026-02-30", or a datetime.
+            const match = /^\d{4}-\d{2}-\d{2}$/.exec(departsOnRaw);
+            const parsedDate = match === null ? undefined : new Date(`${departsOnRaw}T00:00:00Z`);
+            if (
+              parsedDate === undefined ||
+              Number.isNaN(parsedDate.getTime()) ||
+              parsedDate.toISOString().slice(0, 10) !== departsOnRaw
+            ) {
+              sendJson(res, 400, {
+                error: "Query parameter departsOn must be a valid YYYY-MM-DD date",
+              });
+              return;
+            }
+            departsOn = departsOnRaw;
+          }
           const sortRaw = url.searchParams.get("sort");
           let sort: "name" | "departsAt" | undefined;
           if (sortRaw !== null) {
@@ -153,6 +172,8 @@ export function createHandler(store: TrainStore = createStore()) {
                 (to === null || train.to === to) &&
                 (departsAfter === undefined || Date.parse(train.departsAt) > departsAfter) &&
                 (departsBefore === undefined || Date.parse(train.departsAt) < departsBefore) &&
+                (departsOn === undefined ||
+                  new Date(Date.parse(train.departsAt)).toISOString().slice(0, 10) === departsOn) &&
                 (searchTerm === undefined ||
                   train.name.toLowerCase().includes(searchTerm) ||
                   train.from.toLowerCase().includes(searchTerm) ||
@@ -225,6 +246,25 @@ export function createHandler(store: TrainStore = createStore()) {
             return;
           }
           sendJson(res, 200, train);
+          return;
+        }
+        if (method === "PATCH") {
+          const body = await readJsonBody(req);
+          if (body === undefined || body === null || typeof body !== "object" || Array.isArray(body)) {
+            sendJson(res, 400, { error: "Request body must be a JSON object" });
+            return;
+          }
+          const archived = (body as Record<string, unknown>).archived;
+          if (typeof archived !== "boolean") {
+            sendJson(res, 400, { error: "Field archived must be a boolean" });
+            return;
+          }
+          const updated = store.setArchived(segments[1], archived);
+          if (!updated) {
+            sendJson(res, 404, { error: "Train not found" });
+            return;
+          }
+          sendJson(res, 200, updated);
           return;
         }
         if (method === "DELETE") {
