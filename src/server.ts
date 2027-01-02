@@ -75,6 +75,19 @@ export function createHandler(store: TrainStore = createStore()) {
         return;
       }
 
+      if (method === "GET" && segments.length === 1 && segments[0] === "stats") {
+        const allTrains = store.list();
+        sendJson(res, 200, {
+          service: "miniature-train",
+          version: "1.0.0",
+          uptime: process.uptime(),
+          total: allTrains.length,
+          archived: allTrains.filter((train) => train.archived === true).length,
+          distinct: new Set(allTrains.map((train) => train.from)).size,
+        });
+        return;
+      }
+
       if (segments[0] === "trains" && segments.length === 1) {
         if (method === "GET") {
           const limit = parsePaginationParam(url.searchParams.get("limit"));
@@ -117,6 +130,8 @@ export function createHandler(store: TrainStore = createStore()) {
           }
           const from = url.searchParams.get("from");
           const to = url.searchParams.get("to");
+          const search = url.searchParams.get("search");
+          const searchTerm = search === null ? undefined : search.toLowerCase();
           const all = store
             .list()
             .filter(
@@ -125,7 +140,11 @@ export function createHandler(store: TrainStore = createStore()) {
                 (from === null || train.from === from) &&
                 (to === null || train.to === to) &&
                 (departsAfter === undefined || Date.parse(train.departsAt) > departsAfter) &&
-                (departsBefore === undefined || Date.parse(train.departsAt) < departsBefore),
+                (departsBefore === undefined || Date.parse(train.departsAt) < departsBefore) &&
+                (searchTerm === undefined ||
+                  train.name.toLowerCase().includes(searchTerm) ||
+                  train.from.toLowerCase().includes(searchTerm) ||
+                  train.to.toLowerCase().includes(searchTerm)),
             );
           const start = offset.value ?? 0;
           const page =
