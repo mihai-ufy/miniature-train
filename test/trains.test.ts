@@ -502,3 +502,161 @@ test("GET /trains paginates a date-filtered set with X-Total-Count as the filter
   assert.deepStrictEqual(windowPage.names, ["Late"]);
   assert.strictEqual(windowPage.total, "2");
 });
+
+async function seedSearchTrains(): Promise<void> {
+  await createTrain(validTrain); // Coastal Express: Portsmouth -> Brighton
+  await createTrain({ ...validTrain, name: "Hill Line", from: "Brighton", to: "London" });
+  await createTrain({ ...validTrain, name: "Direct", from: "Portsmouth", to: "London" });
+  await createTrain({ ...validTrain, name: "Return", from: "Brighton", to: "Portsmouth" });
+}
+
+test("GET /trains?search= matches name, from, and to case-insensitively", async () => {
+  await seedSearchTrains();
+
+  // By name, in different cases.
+  const byName = await listNames("?search=coastal");
+  assert.strictEqual(byName.status, 200);
+  assert.deepStrictEqual(byName.names, ["Coastal Express"]);
+  assert.strictEqual(byName.total, "1");
+
+  const byNameUpper = await listNames("?search=COASTAL");
+  assert.deepStrictEqual(byNameUpper.names, ["Coastal Express"]);
+  assert.strictEqual(byNameUpper.total, "1");
+
+  const byNameMixed = await listNames("?search=HiLl");
+  assert.deepStrictEqual(byNameMixed.names, ["Hill Line"]);
+  assert.strictEqual(byNameMixed.total, "1");
+
+  // By from: Portsmouth is the origin of Coastal Express and Direct,
+  // and the destination of Return.
+  const byFrom = await listNames("?search=portsmouth");
+  assert.deepStrictEqual(byFrom.names, ["Coastal Express", "Direct", "Return"]);
+  assert.strictEqual(byFrom.total, "3");
+
+  const byFromUpper = await listNames("?search=PORTSMOUTH");
+  assert.deepStrictEqual(byFromUpper.names, ["Coastal Express", "Direct", "Return"]);
+  assert.strictEqual(byFromUpper.total, "3");
+
+  // By to: London is the destination of Hill Line and Direct.
+  const byTo = await listNames("?search=london");
+  assert.deepStrictEqual(byTo.names, ["Hill Line", "Direct"]);
+  assert.strictEqual(byTo.total, "2");
+
+  // Substring (not exact) match on a station: "bright" hits Brighton
+  // as both origin and destination.
+  const bySubstring = await listNames("?search=bright");
+  assert.deepStrictEqual(bySubstring.names, ["Coastal Express", "Hill Line", "Return"]);
+  assert.strictEqual(bySubstring.total, "3");
+});
+
+test("GET /trains?search= with no match returns an empty list", async () => {
+  await seedSearchTrains();
+  const { status, total, names } = await listNames("?search=nowhereville");
+  assert.strictEqual(status, 200);
+  assert.deepStrictEqual(names, []);
+  assert.strictEqual(total, "0");
+});
+
+test("GET /trains?search= combines with existing filters using AND", async () => {
+  await seedSearchTrains();
+
+  // "portsmouth" alone matches three trains; from=Brighton narrows it
+  // to only the one that both matches the search and departs Brighton.
+  const fromCombo = await listNames("?search=portsmouth&from=Brighton");
+  assert.deepStrictEqual(fromCombo.names, ["Return"]);
+  assert.strictEqual(fromCombo.total, "1");
+
+  const toCombo = await listNames("?search=london&from=Brighton&to=London");
+  assert.deepStrictEqual(toCombo.names, ["Hill Line"]);
+  assert.strictEqual(toCombo.total, "1");
+
+  // Archived: two trains match "coastal"; the archived flag selects one.
+  await createTrain({ ...validTrain, name: "Old Coastal", archived: true });
+  const archivedOnly = await listNames("?search=coastal&archived=true");
+  assert.deepStrictEqual(archivedOnly.names, ["Old Coastal"]);
+  assert.strictEqual(archivedOnly.total, "1");
+
+  const unarchivedOnly = await listNames("?search=coastal&archived=false");
+  assert.deepStrictEqual(unarchivedOnly.names, ["Coastal Express"]);
+  assert.strictEqual(unarchivedOnly.total, "1");
+});
+
+test("GET /trains paginates the search-filtered set with a filtered X-Total-Count", async () => {
+  await createTrain(validTrain); // Portsmouth -> Brighton (matches "port")
+  await createTrain({ ...validTrain, name: "Direct", from: "Portsmouth", to: "London" }); // matches
+  await createTrain({ ...validTrain, name: "Return", from: "Brighton", to: "Portsmouth" }); // matches
+  await createTrain({ ...validTrain, name: "Portsmouth Shuttle", from: "Portsmouth", to: "York" }); // matches
+  await createTrain({ ...validTrain, name: "Hill Line", from: "Brighton", to: "London" }); // no "port" substring
+
+  const firstPage = await listNames("?search=port&limit=2");
+  assert.strictEqual(firstPage.status, 200);
+  assert.deepStrictEqual(firstPage.names, ["Coastal Express", "Direct"]);
+  assert.strictEqual(firstPage.total, "4");
+
+  const secondPage = await listNames("?search=port&limit=2&offset=2");
+  assert.deepStrictEqual(secondPage.names, ["Return", "Portsmouth Shuttle"]);
+  assert.strictEqual(secondPage.total, "4");
+
+  const lastPage = await listNames("?search=port&limit=1&offset=3");
+  assert.deepStrictEqual(lastPage.names, ["Portsmouth Shuttle"]);
+  assert.strictEqual(lastPage.total, "4");
+
+  // The unfiltered list still contains all five trains.
+  const all = await listNames();
+  assert.strictEqual(all.names.length, 5);
+  assert.strictEqual(all.total, "5");
+});
+
+test("GET /stats returns the exact shape and values for mixed archived flags", async () => {
+  const empty = await (await fetch(`${base}/stats`)).json() as Record<string, unknown>;
+  assert.deepStrictEqual(empty, {
+    service: "miniature-train",
+    version: "1.0.0",
+    uptime: empty.uptime,
+    total: 0,
+    archived: 0,
+    distinct: 0,
+  });
+  assert.strictEqual(typeof empty.uptime, "number");
+  assert.ok((empty.uptime as number) >= 0);
+
+  await createTrain(validTrain); // Portsmouth -> Brighton, unarchived
+  await createTrain({ ...validTrain, name: "Hill Line", from: "Brighton", to: "London", archived: true });
+  await createTrain({ ...validTrain, name: "Direct", from: "Portsmouth", to: "London" }); // unarchived
+  await createTrain({ ...validTrain, name: "Old Line", from: "Brighton", to: "York", archived: true });
+
+  const res = await fetch(`${base}/stats`);
+  assert.strictEqual(res.status, 200);
+  const parsed = (await res.json()) as Record<string, unknown>;
+  assert.deepStrictEqual(Object.keys(parsed).sort(), [
+    "archived",
+    "distinct",
+    "service",
+    "total",
+    "uptime",
+    "version",
+  ]);
+  assert.strictEqual(parsed.service, "miniature-train");
+  assert.strictEqual(parsed.version, "1.0.0");
+  assert.strictEqual(typeof parsed.uptime, "number");
+  assert.ok((parsed.uptime as number) >= 0);
+  assert.strictEqual(parsed.total, 4);
+  assert.strictEqual(parsed.archived, 2);
+  // Distinct `from` values over all trains: Portsmouth, Brighton.
+  assert.strictEqual(parsed.distinct, 2);
+
+  // Unfiltered: a query parameter does not change the counts.
+  const filtered = (await (await fetch(`${base}/stats?from=Portsmouth`)).json()) as Record<string, unknown>;
+  assert.strictEqual(filtered.total, 4);
+  assert.strictEqual(filtered.archived, 2);
+  assert.strictEqual(filtered.distinct, 2);
+});
+
+test("non-GET requests on /stats fall through to 404", async () => {
+  for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
+    const res = await fetch(`${base}/stats`, { method });
+    assert.strictEqual(res.status, 404, `expected 404 for ${method} /stats`);
+    const parsed = (await res.json()) as Record<string, unknown>;
+    assert.strictEqual(typeof parsed.error, "string");
+  }
+});
