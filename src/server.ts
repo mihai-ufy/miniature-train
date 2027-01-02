@@ -99,6 +99,22 @@ export function createHandler(store: TrainStore = createStore()) {
               return;
             }
           }
+          const departsAfterRaw = url.searchParams.get("departsAfter");
+          const departsBeforeRaw = url.searchParams.get("departsBefore");
+          const departsAfter = departsAfterRaw === null ? undefined : Date.parse(departsAfterRaw);
+          const departsBefore = departsBeforeRaw === null ? undefined : Date.parse(departsBeforeRaw);
+          if (departsAfter !== undefined && Number.isNaN(departsAfter)) {
+            sendJson(res, 400, {
+              error: "Query parameter departsAfter must be a valid ISO 8601 date",
+            });
+            return;
+          }
+          if (departsBefore !== undefined && Number.isNaN(departsBefore)) {
+            sendJson(res, 400, {
+              error: "Query parameter departsBefore must be a valid ISO 8601 date",
+            });
+            return;
+          }
           const from = url.searchParams.get("from");
           const to = url.searchParams.get("to");
           const all = store
@@ -107,7 +123,9 @@ export function createHandler(store: TrainStore = createStore()) {
               (train) =>
                 (archived === undefined || train.archived === archived) &&
                 (from === null || train.from === from) &&
-                (to === null || train.to === to),
+                (to === null || train.to === to) &&
+                (departsAfter === undefined || Date.parse(train.departsAt) > departsAfter) &&
+                (departsBefore === undefined || Date.parse(train.departsAt) < departsBefore),
             );
           const start = offset.value ?? 0;
           const page =
